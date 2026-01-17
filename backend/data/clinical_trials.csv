@@ -1,0 +1,7 @@
+trial_id,disease,molecule,phase,outcome
+T1,Parkinson's,Ambroxol,II,success
+T2,Parkinson's,MoleculeX,II,fail
+T3,Alzheimer's,MoleculeY,III,success
+T4,Parkinson's,Ambroxol,I,success
+T5,Alzheimer's,Ambroxol,II,fail
+T6,MS,MoleculeZ,II,success

@@ -1,0 +1,174 @@
+# SAM: API Gateway, Lambdas, S3, Cognito, Glue/Athena (history)
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: AutoTrial.AI – FastAPI on Lambda + API Gateway, Bedrock AgentCore, S3, Athena (optional Cognito auth)
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: autotrial-ai
+  AwsRegion:
+    Type: String
+    Default: us-east-1
+  ArtifactsBucketName:
+    Type: String
+    Default: ""
+    Description: "Leave blank to auto-name: autotrial-ai-artifacts-<account>-<region>"
+  AthenaOutputBucketName:
+    Type: String
+    Default: ""
+    Description: "Leave blank to auto-name: autotrial-ai-athena-<account>-<region>"
+  BedrockModelId:
+    Type: String
+    Default: anthropic.claude-3-sonnet-20240229-v1:0
+  EnableCognitoAuth:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "false"
+  CognitoUserPoolArn:
+    Type: String
+    Default: ""
+  CorsAllowOrigins:
+    Type: String
+    Default: "*"
+
+Conditions:
+  UseCognito: !Equals [!Ref EnableCognitoAuth, "true"]
+  HasArtifactsBucketParam: !Not [!Equals [!Ref ArtifactsBucketName, ""]]
+  HasAthenaBucketParam: !Not [!Equals [!Ref AthenaOutputBucketName, ""]]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 60
+    MemorySize: 1024
+    Tracing: Active
+    Architectures: [x86_64]
+    Environment:
+      Variables:
+        AWS_REGION: !Ref AwsRegion
+        S3_BUCKET: !If
+          - HasArtifactsBucketParam
+          - !Ref ArtifactsBucketName
+          - !Sub "${ProjectName}-artifacts-${AWS::AccountId}-${AWS::Region}"
+        ATHENA_DB: autotrial_ai
+        ATHENA_OUTPUT: !Sub "s3://${AthenaOutputBucket}/"
+        BEDROCK_MODEL_ID: !Ref BedrockModelId
+        CORS_ALLOW_ORIGINS: !Ref CorsAllowOrigins
+
+Resources:
+
+  ApiGateway:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      EndpointConfiguration: REGIONAL
+      Cors:
+        AllowMethods: "'*'"
+        AllowHeaders: "'*'"
+        AllowOrigin: !Sub "'${CorsAllowOrigins}'"
+      Auth:
+        DefaultAuthorizer: !If [UseCognito, CognitoAuth, NONE]
+        Authorizers:
+          CognitoAuth:
+            UserPoolArn: !If [UseCognito, !Ref CognitoUserPoolArn, !Ref "AWS::NoValue"]
+
+  BackendFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-backend"
+      CodeUri: ../backend/
+      Handler: app.handler
+      Events:
+        Any:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ApiGateway
+            Path: /{proxy+}
+            Method: ANY
+      Policies:
+        # S3 artifacts (bucket-level scoped)
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+                - s3:GetObject
+                - s3:ListBucket
+              Resource:
+                - !GetAtt ArtifactsBucket.Arn
+                - !Sub "${ArtifactsBucket.Arn}/*"
+        # Athena query + results reading
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - athena:StartQueryExecution
+                - athena:GetQueryExecution
+                - athena:GetQueryResults
+              Resource: "*"
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+                - s3:GetObject
+                - s3:ListBucket
+              Resource:
+                - !GetAtt AthenaOutputBucket.Arn
+                - !Sub "${AthenaOutputBucket.Arn}/*"
+        # Bedrock runtime
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource: "*"
+        # (Optional) Amazon Q KB – tune per your account/service naming
+        - Version: "2012-10-17"
+          Statement:
+            - Effect: Allow
+              Action:
+                - qbusiness:Retrieve
+                - qbusiness:Chat
+              Resource: "*"
+        # Logs/X-Ray
+        - AWSXRayDaemonWriteAccess
+        - CloudWatchLogsFullAccess
+
+  ArtifactsBucket:
+    Type: AWS::S3::Bucket
+    Condition: !If [HasArtifactsBucketParam, "AWS::NoValue", "AWS::NoValue"] # create anyway below via separate logical
+  ManagedArtifactsBucket:
+    Type: AWS::S3::Bucket
+    Condition: !Not [!Ref HasArtifactsBucketParam]
+    Properties:
+      BucketName: !Sub "${ProjectName}-artifacts-${AWS::AccountId}-${AWS::Region}"
+  ArtifactsBucketAlias:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    Metadata:
+      Comment: "Logical indirection so we can reference one name"
+  # CloudFormation doesn't support aliasing S3, so we expose outputs with proper name:
+  # pick actual bucket for outputs via Fn::If in Outputs.
+
+  AthenaOutputBucket:
+    Type: AWS::S3::Bucket
+    Condition: !Not [!Ref HasAthenaBucketParam]
+    Properties:
+      BucketName: !Sub "${ProjectName}-athena-${AWS::AccountId}-${AWS::Region}"
+
+Outputs:
+  ApiUrl:
+    Description: Invoke URL for API Gateway
+    Value: !Sub "https://${ApiGateway}.execute-api.${AWS::Region}.amazonaws.com/prod/"
+  ArtifactsBucketName:
+    Description: S3 bucket for run artifacts and dossiers
+    Value: !If
+      - HasArtifactsBucketParam
+      - !Ref ArtifactsBucketName
+      - !Sub "${ProjectName}-artifacts-${AWS::AccountId}-${AWS::Region}"
+  AthenaOutputBucketName:
+    Description: S3 bucket for Athena query results
+    Value: !If
+      - HasAthenaBucketParam
+      - !Ref AthenaOutputBucketName
+      - !Sub "${ProjectName}-athena-${AWS::AccountId}-${AWS::Region}"
