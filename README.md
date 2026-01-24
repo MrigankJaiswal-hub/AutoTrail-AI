@@ -26,38 +26,42 @@ An agentic co-pilot for **drug repurposing** and **trial design** on AWS.
 
 ## Quickstart (Local)
 
+### Backend
 ```bash
-# Backend
 cd backend
 python -m venv .venv
-# Windows PowerShell (if blocked): Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+### Windows PowerShell (if blocked): Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```bash
 . .venv/Scripts/Activate.ps1   # Windows
 # source .venv/bin/activate    # macOS/Linux
 pip install -r requirements.txt
-
-# Env (example)
+```
+### Env (example)
+```bash
 setx AWS_REGION "us-east-1"
 setx S3_BUCKET  "autotrial-ai-artifacts"
 setx BEDROCK_MODEL_ID "anthropic.claude-3-sonnet-20240229-v1:0"
-
-# Run
+```
+### Run
+```bash
 uvicorn app:app --reload --port 8000
+```
 
 
-
-# 🛠️ Tech Stack
-
+### 🛠️ Tech Stack
+```bash
 Frontend: Next.js + TypeScript
 Backend: FastAPI
 AI: Modular agent (LLM-agnostic)
 Storage: Local / S3 (future)
+```
+### 🚧 Roadmap
 
-# 🚧 Roadmap
-
-AWS Bedrock integration
-User authentication
-Multi-agent collaboration
-Real clinical data connectors
+- AWS Bedrock integration
+- User authentication
+- Multi-agent collaboration
+- Real clinical data connectors
 
 # 👨‍💻 Author
 
